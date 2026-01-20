@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>النجاة في الغابة للهواتف</title>
+    <style>
+        :root { --main-green: #55a630; --dark-oak: #2a1b15; }
+        * { box-sizing: border-box; touch-action: none; user-select: none; }
+        body { margin: 0; background: #050a05; display: flex; justify-content: center; align-items: center; height: 100vh; overflow: hidden; color: white; font-family: 'Segoe UI', sans-serif; }
+        
+        #game-container { 
+            position: relative; 
+            width: 100%; 
+            max-width: 400px; 
+            height: 100vh; 
+            max-height: 600px;
+            border: 4px solid var(--dark-oak); 
+            background: #0a140a;
+            overflow: hidden;
+        }
+        
+        canvas { display: block; width: 100%; height: 100%; }
+        
+        #ui { position: absolute; top: 0; width: 100%; padding: 15px; display: flex; justify-content: space-between; font-size: 18px; font-weight: bold; z-index: 5; background: linear-gradient(to bottom, rgba(0,0,0,0.7), transparent); }
+        
+        .overlay { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.9); display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 10; text-align: center; }
+        
+        button { padding: 15px 40px; font-size: 20px; color: white; background: var(--dark-oak); border: 2px solid var(--main-green); border-radius: 50px; cursor: pointer; }
+        
+        /* إرشادات الهاتف */
+        .mobile-hint { position: absolute; bottom: 20px; font-size: 14px; color: #777; pointer-events: none; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div id="ui">
+        <div>النقاط: <span id="score">0</span></div>
+        <div style="color: #ff4d4d;">الأرواح: <span id="lives">♥♥♥</span></div>
+    </div>
+
+    <div id="start-menu" class="overlay">
+        <h1>مغامرة النجاة</h1>
+        <p>المس يمين أو يسار الشاشة للتحرك</p>
+        <button onclick="initGame()">ابدأ الرحلة</button>
+    </div>
+
+    <div id="game-over" class="overlay">
+        <h1 style="color: #ff4d4d;">انتهت الرحلة</h1>
+        <p>مجموع نقاطك: <span id="final-score">0</span></p>
+        <button onclick="initGame()">حاول مرة أخرى</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+    <div class="mobile-hint">← المس للتحرك →</div>
+</div>
+
+<script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    
+    // ضبط الأبعاد لتناسب الهاتف
+    canvas.width = 400;
+    canvas.height = 600;
+
+    const hitSound = new Audio('https://assets.mixkit.co/active_storage/sfx/2571/2571-preview.mp3');
+    const gameOverSound = new Audio('https://assets.mixkit.co/active_storage/sfx/133/133-preview.mp3');
+
+    let score, lives, gameActive, enemies, particles, speedMultiplier;
+    let bgY = 0;
+    let player = { x: 170, y: 480, w: 60, h: 80, speed: 8 };
+    let keys = {};
+    let touchX = null;
+
+    // تحكم الكيبورد
+    window.onkeydown = (e) => keys[e.code] = true;
+    window.onkeyup = (e) => keys[e.code] = false;
+
+    // تحكم اللمس (Mobile)
+    canvas.addEventListener('touchstart', (e) => {
+        touchX = e.touches[0].clientX;
+    }, {passive: false});
+
+    canvas.addEventListener('touchmove', (e) => {
+        touchX = e.touches[0].clientX;
+        e.preventDefault();
+    }, {passive: false});
+
+    canvas.addEventListener('touchend', () => {
+        touchX = null;
+    });
+
+    function initGame() {
+        score = 0; lives = 3; gameActive = true;
+        enemies = []; particles = []; speedMultiplier = 1;
+        document.getElementById("start-menu").style.display = "none";
+        document.getElementById("game-over").style.display = "none";
+        document.getElementById("score").innerText = score;
+        document.getElementById("lives").innerText = "♥♥♥";
+        spawnEnemyLoop();
+        requestAnimationFrame(gameLoop);
+    }
+
+    let spawnTimeout;
+    function spawnEnemyLoop() {
+        if (!gameActive) return;
+        enemies.push({
+            x: Math.random() * (canvas.width - 50),
+            y: -60, w: 50, h: 50,
+            speed: (3 + Math.random() * 2) * speedMultiplier
+        });
+        speedMultiplier += 0.005;
+        spawnTimeout = setTimeout(spawnEnemyLoop, 1000 / speedMultiplier);
+    }
+
+    function update() {
+        if (!gameActive) return;
+
+        // منطق الحركة (كيبورد + لمس)
+        let rect = canvas.getBoundingClientRect();
+        if (keys["ArrowLeft"] || keys["KeyA"] || (touchX !== null && (touchX - rect.left) < rect.width / 2)) {
+            if (player.x > 0) player.x -= player.speed;
+        }
+        if (keys["ArrowRight"] || keys["KeyD"] || (touchX !== null && (touchX - rect.left) > rect.width / 2)) {
+            if (player.x < canvas.width - player.w) player.x += player.speed;
+        }
+
+        bgY = (bgY + 3) % 100;
+
+        for (let i = enemies.length - 1; i >= 0; i--) {
+            let en = enemies[i];
+            en.y += en.speed;
+
+            if (player.x < en.x + en.w && player.x + player.w > en.x &&
+                player.y < en.y + en.h && player.y + player.h > en.y) {
+                hitSound.currentTime = 0; hitSound.play();
+                createParticles(en.x + 25, en.y + 25, "#ff4d4d");
+                enemies.splice(i, 1);
+                lives--;
+                document.getElementById("lives").innerText = "♥".repeat(lives);
+                if (lives <= 0) endGame();
+                continue;
+            }
+            if (en.y > canvas.height) { enemies.splice(i, 1); score++; document.getElementById("score").innerText = score; }
+        }
+
+        particles.forEach((p, i) => {
+            p.x += p.vx; p.y += p.vy; p.life -= 0.03;
+            if(p.life <= 0) particles.splice(i, 1);
+        });
+    }
+
+    function createParticles(x, y, color) {
+        for(let i=0; i<10; i++) {
+            particles.push({ x, y, vx: (Math.random()-0.5)*8, vy: (Math.random()-0.5)*8, life: 1, color });
+        }
+    }
+
+    function draw() {
+        ctx.fillStyle = "#0a140a";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // الأشجار
+        ctx.fillStyle = "#050a05";
+        for (let i = -100; i < canvas.height; i += 100) {
+            ctx.fillRect(10, i + bgY, 8, 40);
+            ctx.fillRect(382, i + bgY, 8, 40);
+        }
+
+        // الدب والشاب
+        ctx.fillStyle = "#3e2723";
+        ctx.beginPath(); ctx.ellipse(player.x + 30, player.y + 55, 28, 22, 0, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.arc(player.x + 30, player.y + 38, 16, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = "#2e7d32"; ctx.fillRect(player.x + 22, player.y + 20, 16, 15);
+        ctx.fillStyle = "#ffcc80"; ctx.beginPath(); ctx.arc(player.x + 30, player.y + 15, 7, 0, Math.PI*2); ctx.fill();
+
+        // الوحوش
+        enemies.forEach(en => {
+            ctx.fillStyle = "#000";
+            ctx.beginPath(); ctx.moveTo(en.x + 25, en.y); ctx.lineTo(en.x + 50, en.y + 50); ctx.lineTo(en.x, en.y + 50); ctx.fill();
+            ctx.fillStyle = "#ff0000";
+            ctx.beginPath(); ctx.arc(en.x + 18, en.y + 35, 2.5, 0, Math.PI*2); ctx.arc(en.x + 32, en.y + 35, 2.5, 0, Math.PI*2); ctx.fill();
+        });
+
+        // الجزيئات والإضاءة
+        particles.forEach(p => { ctx.globalAlpha = p.life; ctx.fillStyle = p.color; ctx.fillRect(p.x, p.y, 3, 3); });
+        ctx.globalAlpha = 1;
+
+        let grad = ctx.createRadialGradient(player.x+30, player.y+40, 50, player.x+30, player.y+40, 200);
+        grad.addColorStop(0, "transparent"); grad.addColorStop(1, "rgba(0,0,0,0.85)");
+        ctx.fillStyle = grad; ctx.fillRect(0,0, canvas.width, canvas.height);
+    }
+
+    function endGame() {
+        gameActive = false; clearTimeout(spawnTimeout);
+        gameOverSound.play();
+        document.getElementById("final-score").innerText = score;
+        document.getElementById("game-over").style.display = "flex";
+    }
+
+    function gameLoop() {
+        if (!gameActive) return;
+        update(); draw();
+        requestAnimationFrame(gameLoop);
+    }
+</script>
+</body>
+</html>
